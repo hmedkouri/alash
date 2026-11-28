@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Release archives carry build provenance. SECURITY.md shows how to check one with
+  `gh attestation verify`.
+
 ## [0.2.4] - 2026-11-27
 
 ### Fixed

@@ -23,6 +23,16 @@ The properties it promises:
 
 What you pipe in is sent to the model provider. Do not pipe secrets.
 
+## Verifying a release
+
+Release archives published after v0.2.4 carry build provenance: a signed statement that the
+archive was built by this repository's release workflow from the tagged commit. With the
+GitHub CLI:
+
+```console
+$ gh attestation verify alash-<version>-<target>.tar.gz --repo hmedkouri/alash
+```
+
 ## Reporting a vulnerability
 
 Please report privately rather than opening a public issue: use GitHub's
