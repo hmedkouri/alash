@@ -1,0 +1,8 @@
+# Keeps the SHA-pinned actions current; the trailing version comment is what it reads.
+# The dtolnay/rust-toolchain pins track branches (stable, 1.85), which it leaves alone.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

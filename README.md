@@ -1,5 +1,8 @@
 # alash
 
+[![CI](https://github.com/hmedkouri/alash/actions/workflows/ci.yml/badge.svg)](https://github.com/hmedkouri/alash/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/hmedkouri/alash/badge)](https://scorecard.dev/viewer/?uri=github.com/hmedkouri/alash)
+
 `ask`, `why` and a command-line key binding for zsh and bash, answered by the AI CLI you
 are already logged in to. No API key: alash runs `claude` or `codex` for one answer, with
 the model's tools switched off.
