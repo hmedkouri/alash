@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ask` and `why` remember the previous `ask` or `why` in the same shell, so a follow-up
+  such as `why` then `ask how do I fix it` has its context. The memory holds the question
+  and the answer, not piped input, lives in `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS), and is
+  forgotten after ten minutes or a change of directory. Open a new shell after upgrading.
+
 ### Fixed
 
 - With claude, alash no longer saves each answer as a Claude Code session. The question

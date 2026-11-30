@@ -1,6 +1,8 @@
 # alash shell integration for bash. Load with: eval "$(alash init bash)"
 # Only what a child process cannot do lives here: the previous command, the exit status
 # and the command line. Everything else is in the alash binary.
+# ALASH_PID=$$ names this shell for the short-term memory: $$ is the shell itself, even
+# in the subshell bash runs `cmd | ask` in.
 ask() {
   if [[ $1 == --doctor ]]; then
     # Evidence for the doctor: is `why` still ours, and is the key still bound to our widget?
@@ -11,10 +13,10 @@ ask() {
     [[ "$(bind -X 2>/dev/null)" == *'"\C-x\C-a": "_alash_cmd"'* ]] && k=1
     ALASH_SHELL=bash ALASH_INIT=@VERSION@ ALASH_WHY=$w ALASH_KEY=$k COLUMNS=$COLUMNS command alash ask "$@"
   else
-    ALASH_SHELL=bash command alash ask "$@"
+    ALASH_SHELL=bash ALASH_PID=$$ command alash ask "$@"
   fi
 }
-why() { local s=$?; ALASH_SHELL=bash command alash why "$s" "$(fc -ln -1)" "$@" </dev/null; }
+why() { local s=$?; ALASH_SHELL=bash ALASH_PID=$$ command alash why "$s" "$(fc -ln -1)" "$@" </dev/null; }
 _alash_cmd() {
   if [[ -z ${READLINE_LINE//[[:space:]]/} ]]; then
     printf '%s\n' "Type what the command should do, then Ctrl-X Ctrl-A."

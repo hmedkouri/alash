@@ -12,6 +12,7 @@ macro_rules! say {
 
 mod doctor;
 mod harness;
+mod memory;
 mod widget;
 
 use harness::{split_marker, Harness};
@@ -31,6 +32,9 @@ Then:
   ask --doctor [--live]     check the setup; --live sends one request per harness
   why                       explain why the previous command failed
   Ctrl-X Ctrl-A             turn what is typed into one command, placed and never run
+
+ask and why remember the previous ask or why in the same shell for ten minutes, until
+you change directory, so a follow-up question has its context.
 
 Environment:
   ASK_MODEL           claude model (default: haiku)
@@ -68,17 +72,25 @@ fn init(rest: &[String]) -> ExitCode {
 }
 
 /// Sends one question and prints the answer. `picked` is the harness and the question.
-fn answer(picked: Result<(Harness, &str), String>, stdin: Stdio) -> ExitCode {
+/// `short` is how the question is remembered for a follow-up, when not as it was sent.
+fn answer(picked: Result<(Harness, &str), String>, stdin: Stdio, short: Option<&str>) -> ExitCode {
+    let mut asked = String::new();
     let reply = picked.and_then(|(h, q)| {
         if q.is_empty() {
-            Err(USAGE.to_string())
-        } else {
-            h.run(&format!("{NO_TOOLS}\n\n{q}"), false, stdin)
+            return Err(USAGE.to_string());
         }
+        asked = short.unwrap_or(q).to_string();
+        h.run(
+            &format!("{NO_TOOLS}\n\n{}{q}", memory::recall()),
+            false,
+            stdin,
+        )
     });
     match reply {
         Ok(reply) => {
-            say!("{}", reply.text.trim_end());
+            let text = reply.text.trim_end();
+            say!("{text}");
+            memory::remember(&asked, text);
             // After the answer and on stderr, so a pipe still receives only the answer.
             if !reply.warnings.is_empty() {
                 eprintln!("{}", reply.warnings);
@@ -104,9 +116,10 @@ fn ask(rest: &[String]) -> ExitCode {
             answer(
                 Harness::default_from_env().map(|h| (h, question.trim())),
                 Stdio::inherit(),
+                None,
             )
         }
-        Some(_) => answer(split_marker(&rest.join(" ")), Stdio::inherit()),
+        Some(_) => answer(split_marker(&rest.join(" ")), Stdio::inherit(), None),
     }
 }
 
@@ -127,7 +140,8 @@ fn why(rest: &[String]) -> ExitCode {
         marker.join(" "),
         shell()
     );
-    answer(split_marker(&question), Stdio::null())
+    let short = format!("why did this command fail with exit status {status}: {command}");
+    answer(split_marker(&question), Stdio::null(), Some(&short))
 }
 
 fn machine() -> String {
