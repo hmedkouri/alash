@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- With claude, alash no longer saves each answer as a Claude Code session. The question
+  and any piped input were kept under `~/.claude/projects`, and `claude --continue` in the
+  same directory could resume an alash answer instead of your own conversation.
+
 ## [0.2.5] - 2026-11-28
 
 ### Added

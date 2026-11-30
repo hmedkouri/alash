@@ -243,6 +243,8 @@ impl Harness {
                 // `--tools=` and not `--tools ""`: the option is variadic and would
                 // swallow the prompt. Not `--bare`: it ignores the subscription login.
                 push(&["--strict-mcp-config", "--setting-sources", "", "--tools="]);
+                // Saved sessions would show up in `claude --continue` and `--resume`.
+                push(&["--no-session-persistence"]);
                 if one_turn {
                     push(&["--max-turns", "1"]);
                 }

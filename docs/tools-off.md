@@ -10,7 +10,7 @@ Proved on 2026-11-26 with claude 2.1.332 and codex-cli 0.171.0, on Linux.
 ## claude
 
 ```
-claude -p --model <m> --strict-mcp-config --setting-sources "" --tools= -- <prompt>
+claude -p --model <m> --strict-mcp-config --setting-sources "" --tools= --no-session-persistence -- <prompt>
 ```
 
 | Argument | Why |
@@ -18,6 +18,7 @@ claude -p --model <m> --strict-mcp-config --setting-sources "" --tools= -- <prom
 | `--tools=` | The model gets no tools. Written with `=`: the option is variadic and `--tools ""` swallows the prompt. |
 | `--setting-sources ""` | Drops hooks and the user's `CLAUDE.md`, whose instructions spoil a one-shot answer. It also drops any guard hook, which is why `--tools=` is required. |
 | `--strict-mcp-config` | Starts no MCP servers. |
+| `--no-session-persistence` | Saves no session, so a question and its piped input never land in `~/.claude/projects` or in `claude --continue`. Not a tools-off flag. |
 | not `--bare` | It accepts only an API key and ignores the subscription login. |
 | `--` | A question that starts with a dash is not read as an option. |
 
