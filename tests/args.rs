@@ -86,7 +86,7 @@ fn claude_gets_exactly_the_tools_off_arguments() {
     let (args, prompt) = r.args.split_once("--\n").unwrap();
     assert_eq!(
         args,
-        "-p\n--model\nhaiku\n--strict-mcp-config\n--setting-sources\n\n--tools=\n"
+        "-p\n--model\nhaiku\n--strict-mcp-config\n--setting-sources\n\n--tools=\n--no-session-persistence\n"
     );
     assert!(prompt.starts_with("You have no tools in this session"));
     assert!(prompt.ends_with("\n\n-n means what?\nbase=unset\n"));
@@ -192,7 +192,9 @@ fn cmd_places_one_line_and_shows_anything_else() {
     );
     assert!(r.out.status.success());
     assert_eq!(stdout(&r), "ls -la\n");
-    assert!(r.args.contains("--tools=\n--max-turns\n1\n--\n"));
+    assert!(r
+        .args
+        .contains("--no-session-persistence\n--max-turns\n1\n--\n"));
     assert!(r.args.contains("that does: list files"));
 
     let r = alash(
@@ -333,7 +335,8 @@ fn a_bad_time_limit_says_what_to_do() {
     assert!(String::from_utf8_lossy(&r.out.stderr).contains("ALASH_TIMEOUT=soon is not a number"));
 }
 
-const ALL_FLAGS: &str = "v1 --print --model --tools --setting-sources --strict-mcp-config \
+const ALL_FLAGS: &str =
+    "v1 --print --model --tools --setting-sources --strict-mcp-config --no-session-persistence \
      --sandbox --ephemeral --skip-git-repo-check --ignore-rules --disable --color";
 
 #[test]

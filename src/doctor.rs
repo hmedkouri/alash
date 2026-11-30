@@ -183,6 +183,7 @@ fn missing_flags(h: Harness) -> Vec<&'static str> {
                 "--tools",
                 "--setting-sources",
                 "--strict-mcp-config",
+                "--no-session-persistence",
             ],
         ),
         Harness::Codex => (
