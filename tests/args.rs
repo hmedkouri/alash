@@ -529,3 +529,94 @@ fn the_doctor_tells_a_shell_from_before_an_upgrade_from_one_never_set_up() {
     );
     assert!(out.contains("open a new shell, or run: eval \"$(alash init zsh)\""));
 }
+
+/// A private runtime directory for the memory tests, emptied first.
+fn runtime(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("alash-rt-{}-{test}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_follow_up_in_the_same_shell_gets_the_previous_exchange() {
+    let rt = runtime("follow");
+    let rt = rt.to_str().unwrap();
+    let env = |pid, reply| {
+        [
+            ("XDG_RUNTIME_DIR", rt),
+            ("ALASH_PID", pid),
+            ("FAKE_REPLY", reply),
+        ]
+    };
+
+    let r = alash(
+        "follow1",
+        &["why", "2", "make", "@claude"],
+        &env("42", "missing rule"),
+    );
+    assert!(
+        !r.args.contains("previous exchange"),
+        "nothing to recall yet"
+    );
+
+    let r = alash(
+        "follow2",
+        &["ask", "how", "do", "I", "fix", "it?"],
+        &env("42", "x"),
+    );
+    assert!(r.args.contains(
+        "Question: why did this command fail with exit status 2: make\nYour answer: missing rule\n"
+    ));
+    assert!(
+        r.args.ends_with("\n\nhow do I fix it?\nbase=unset\n"),
+        "{}",
+        r.args
+    );
+
+    let r = alash("follow3", &["ask", "unrelated"], &env("43", "x"));
+    assert!(
+        !r.args.contains("previous exchange"),
+        "another shell has its own memory"
+    );
+
+    let r = alash(
+        "follow4",
+        &["ask", "unrelated"],
+        &[("ALASH_PID", "42"), ("FAKE_REPLY", "x")],
+    );
+    assert!(
+        !r.args.contains("previous exchange"),
+        "no runtime dir, no memory"
+    );
+    fs::remove_dir_all(rt).unwrap();
+}
+
+#[test]
+fn memory_is_forgotten_after_ten_minutes_or_a_change_of_directory() {
+    let rt = runtime("forget");
+    let here = std::env::current_dir().unwrap().display().to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::create_dir_all(rt.join("alash")).unwrap();
+    let env = [
+        ("XDG_RUNTIME_DIR", rt.to_str().unwrap()),
+        ("ALASH_PID", "7"),
+    ];
+    for (at, dir, kept) in [
+        (now - 60, here.as_str(), true),
+        (now - 601, here.as_str(), false),
+        (now - 60, "/elsewhere", false),
+    ] {
+        fs::write(rt.join("alash/7"), format!("{at}\0{dir}\0old q\0old a")).unwrap();
+        let r = alash("forget", &["ask", "next"], &env);
+        assert_eq!(
+            r.args.contains("Question: old q\nYour answer: old a"),
+            kept,
+            "{at} {dir}"
+        );
+    }
+    fs::remove_dir_all(&rt).unwrap();
+}

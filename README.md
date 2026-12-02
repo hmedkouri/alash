@@ -66,6 +66,11 @@ alash needs [Claude Code](https://claude.com/claude-code) or the
 `why` sees the command you ran, not what it printed. To include the output, pipe it:
 `cmd |& ask why does this fail`.
 
+`ask` and `why` remember the previous `ask` or `why` in the same shell, so a follow-up
+works: `why`, then `ask how do I fix it`. Only the question and the answer are kept, not
+piped input, in `$XDG_RUNTIME_DIR` (`$TMPDIR` on macOS). The memory is forgotten after ten
+minutes or when you change directory. The key binding neither uses nor changes it.
+
 A question is typed as it is, question mark included. Quote it when it contains an
 apostrophe, parentheses, or one of `; & | < >`, which the shell reads before alash does:
 `ask "what's a symlink?"`. In bash, quote it too if it contains `*`, `?` or `[` and a file
