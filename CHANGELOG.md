@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-04
+
 ### Added
 
 - `ask` and `why` remember the previous `ask` or `why` in the same shell, so a follow-up
@@ -129,7 +131,8 @@ First release.
 - Configuration by environment variable: `ASK_MODEL`, `ALASH_CODEX_MODEL`,
   `ALASH_HARNESS`, `ALASH_BASE_URL`.
 
-[Unreleased]: https://github.com/hmedkouri/alash/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/hmedkouri/alash/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/hmedkouri/alash/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/hmedkouri/alash/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/hmedkouri/alash/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/hmedkouri/alash/compare/v0.2.2...v0.2.3
