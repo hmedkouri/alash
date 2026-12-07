@@ -56,12 +56,16 @@ alash needs [Claude Code](https://claude.com/claude-code) or the
 |---|---|
 | `ask <question>` | Answers the question. Piped input is included. |
 | `ask @codex <question>` | Uses codex for this question. `@claude` also works. |
+| `ask @claude:opus <question>` | Uses another model for this question. Works for `why` and the key binding too. |
 | `ask -- <question>` | For a question that starts with `@` or `--`. |
 | `why` | Explains why the previous command failed, from its command line and exit status. |
 | `why @codex` | The same, with codex. |
 | Ctrl-X Ctrl-A | Turns the text on the command line into one command. Start the text with `@codex` to use codex. |
 | `ask --doctor` | Checks each harness, whether its tools are off, whether `why` and the key binding are still alash's, the base URL, and whether a newer alash exists. |
 | `ask --doctor --live` | Also sends one real request per harness. |
+| `ask --model` | Shows each harness's model. |
+| `ask --model @claude` | Picks claude's model from a menu, or type any model name. `ask --model @claude opus` sets it directly, `ask --model @claude default` goes back to the built-in one. A model is tried with one short request and saved only if it answers. |
+| `ask --harness` | Picks the harness used without a marker. `ask --harness codex` sets it directly. |
 
 `why` sees the command you ran, not what it printed. To include the output, pipe it:
 `cmd |& ask why does this fail`.
@@ -81,16 +85,23 @@ answer. The key binding shows it once per shell session.
 
 ## Configuration
 
-Environment variables only.
+One file, `~/.config/alash/config` (`$XDG_CONFIG_HOME/alash/config` when that is set),
+with one `key=value` per line and `#` for comments. `ask --model` and `ask --harness`
+write it; the other keys are edited by hand. `ask --doctor` reports a key it does not know
+or a value it cannot use.
 
-| Variable | Meaning | Default |
+| Key | Meaning | Default |
 |---|---|---|
-| `ASK_MODEL` | claude model | `haiku` |
-| `ALASH_CODEX_MODEL` | codex model | codex's own default |
-| `ALASH_HARNESS` | harness used without a marker: `claude` or `codex` | `claude` |
-| `ALASH_BASE_URL` | base URL for claude, such as a local proxy | not set |
-| `ALASH_NO_UPDATE_CHECK` | set to `1` to stop `ask --doctor` asking GitHub for the latest version | not set |
-| `ALASH_TIMEOUT` | seconds a harness may take before alash stops it | 60, and 30 for the key binding |
+| `harness` | harness used without a marker: `claude` or `codex` | `claude` |
+| `model.claude` | claude model | `haiku` |
+| `model.codex` | codex model | codex's own default |
+| `base_url` | base URL for claude, such as a local proxy | not set |
+| `timeout` | seconds a harness may take before alash stops it; the key binding gets half | `60` |
+| `update_check` | `off` stops `ask --doctor` asking GitHub for the latest version | `on` |
+
+alash 0.3.0 and later ignore the environment variables earlier versions read (`ASK_MODEL`,
+`ALASH_CODEX_MODEL`, `ALASH_HARNESS`, `ALASH_BASE_URL`, `ALASH_TIMEOUT`,
+`ALASH_NO_UPDATE_CHECK`). `ask --doctor` names any still set and what replaces it.
 
 ## What it will not do
 
@@ -104,7 +115,7 @@ Environment variables only.
   for `why`, and the typed text for the key binding. It writes nothing to disk.
 - **Call home.** `ask`, `why` and the key binding make no network request of their own.
   The one exception is `ask --doctor`, which asks github.com for the latest release by
-  running `curl`; `ALASH_NO_UPDATE_CHECK=1` switches that off.
+  running `curl`; `update_check=off` in the config file switches that off.
 
 ## Limits
 

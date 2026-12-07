@@ -4,6 +4,7 @@
 //! against the real CLI; the proofs are written down in docs/tools-off.md. Change them only
 //! with a new proof.
 
+use crate::config;
 use std::collections::HashSet;
 use std::io::{ErrorKind, Read};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -64,16 +65,24 @@ mod signals {
 /// Seconds a harness may take. The key binding gets less: a frozen prompt is worse than a
 /// slow answer.
 fn time_limit(one_turn: bool) -> Result<Duration, String> {
-    match std::env::var("ALASH_TIMEOUT") {
-        Ok(v) if !v.is_empty() => match v.parse::<u64>() {
-            Ok(secs) if secs > 0 => Ok(Duration::from_secs(secs)),
-            _ => Err(format!(
-                "ALASH_TIMEOUT={v} is not a number of seconds. Set it to a whole number above \
-                 0, or unset it."
-            )),
+    let secs = match config::get("timeout") {
+        Some(v) => match v.parse::<u64>() {
+            Ok(secs) if secs > 0 => secs,
+            _ => {
+                return Err(format!(
+                    "timeout={v} in {} is not a number of seconds. Set it to a whole number \
+                     above 0, or remove the line.",
+                    config::shown()
+                ))
+            }
         },
-        _ => Ok(Duration::from_secs(if one_turn { 30 } else { 60 })),
-    }
+        None => 60,
+    };
+    Ok(Duration::from_secs(if one_turn {
+        secs.div_ceil(2)
+    } else {
+        secs
+    }))
 }
 
 /// Collects a pipe on a thread, so what the harness said so far can be read while it runs.
@@ -208,37 +217,85 @@ impl Harness {
         Harness::ALL.into_iter().find(|h| h.name() == name)
     }
 
-    /// The harness named by `ALASH_HARNESS`, or claude.
-    pub fn default_from_env() -> Result<Harness, String> {
-        match std::env::var("ALASH_HARNESS") {
-            Ok(name) if !name.is_empty() => Harness::from_name(&name)
-                .ok_or_else(|| format!("ALASH_HARNESS={name} is not a known harness. {KNOWN}")),
-            _ => Ok(Harness::Claude),
+    /// The harness saved with `ask --harness`, or claude.
+    pub fn default() -> Result<Harness, String> {
+        match config::get("harness") {
+            Some(name) => Harness::from_name(name).ok_or_else(|| {
+                format!(
+                    "harness={name} in {} is not a known harness. {KNOWN}",
+                    config::shown()
+                )
+            }),
+            None => Ok(Harness::Claude),
         }
     }
 
-    fn model(self) -> Option<String> {
-        let var = match self {
-            Harness::Claude => "ASK_MODEL",
-            Harness::Codex => "ALASH_CODEX_MODEL",
-        };
-        match std::env::var(var) {
-            Ok(m) if !m.is_empty() => Some(m),
-            _ if self == Harness::Claude => Some("haiku".into()),
-            _ => None,
+    /// The config key holding this harness's saved model.
+    pub fn model_key(self) -> &'static str {
+        match self {
+            Harness::Claude => "model.claude",
+            Harness::Codex => "model.codex",
+        }
+    }
+
+    /// The model used when none is saved. None: the harness's own default.
+    pub fn builtin_model(self) -> Option<&'static str> {
+        match self {
+            Harness::Claude => Some("haiku"),
+            Harness::Codex => None,
+        }
+    }
+
+    /// The models `ask --model` offers. Any other name can be typed.
+    // ponytail: a fixed list, updated with releases; the harnesses have no command that
+    // lists models.
+    pub fn known_models(self) -> &'static [&'static str] {
+        match self {
+            Harness::Claude => &["haiku", "sonnet", "opus"],
+            Harness::Codex => &[],
+        }
+    }
+
+    /// The saved model, when there is one.
+    pub fn saved_model(self) -> Result<Option<&'static str>, String> {
+        match config::get(self.model_key()) {
+            Some(m) if !valid_model(m) => Err(format!(
+                "{}={m} in {} is not a model name. Run `ask --model @{}` to pick one.",
+                self.model_key(),
+                config::shown(),
+                self.name()
+            )),
+            m => Ok(m),
+        }
+    }
+
+    /// The model as shown to the user: the saved one, or the built-in default.
+    pub fn model_line(self) -> String {
+        let builtin = self.builtin_model().unwrap_or("its own default");
+        match self.saved_model() {
+            Ok(Some(m)) => format!("{m} (saved)"),
+            Ok(None) => format!("{builtin} (built-in)"),
+            Err(e) => e,
         }
     }
 
     /// The full argument list for a one-shot, non-interactive, tools-off call.
-    /// `mcp_servers` are the codex MCP servers to switch off by name.
-    pub fn args(self, prompt: &str, one_turn: bool, mcp_servers: &[String]) -> Vec<String> {
+    /// `model` None means the harness's own default. `mcp_servers` are the codex MCP
+    /// servers to switch off by name.
+    pub fn args(
+        self,
+        model: Option<&str>,
+        prompt: &str,
+        one_turn: bool,
+        mcp_servers: &[String],
+    ) -> Vec<String> {
         let mut a: Vec<String> = Vec::new();
         let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
         match self {
             Harness::Claude => {
                 push(&["-p"]);
-                if let Some(m) = self.model() {
-                    push(&["--model", &m]);
+                if let Some(m) = model {
+                    push(&["--model", m]);
                 }
                 // `--tools=` and not `--tools ""`: the option is variadic and would
                 // swallow the prompt. Not `--bare`: it ignores the subscription login.
@@ -261,8 +318,8 @@ impl Harness {
                 for server in mcp_servers {
                     push(&["-c", &format!("mcp_servers.{server}.enabled=false")]);
                 }
-                if let Some(m) = self.model() {
-                    push(&["-m", &m]);
+                if let Some(m) = model {
+                    push(&["-m", m]);
                 }
             }
         }
@@ -348,7 +405,18 @@ impl Harness {
     }
 
     /// Run the harness and return its answer. `Err` is a complete message for the user.
-    pub fn run(self, prompt: &str, one_turn: bool, stdin: Stdio) -> Result<Reply, String> {
+    /// `model` overrides the saved one for this call.
+    pub fn run(
+        self,
+        model: Option<&str>,
+        prompt: &str,
+        one_turn: bool,
+        stdin: Stdio,
+    ) -> Result<Reply, String> {
+        let model = match model {
+            Some(m) => Some(m),
+            None => self.saved_model()?.or(self.builtin_model()),
+        };
         let missing = self.missing_features()?;
         if !missing.is_empty() {
             return Err(format!(
@@ -360,7 +428,7 @@ impl Harness {
         let mcp_servers = self.mcp_servers()?;
         let limit = time_limit(one_turn)?;
         let mut cmd = Command::new(self.name());
-        cmd.args(self.args(prompt, one_turn, &mcp_servers))
+        cmd.args(self.args(model, prompt, one_turn, &mcp_servers))
             .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -389,11 +457,12 @@ impl Harness {
                 // said so far is the only clue, so it goes first.
                 return Err(format!(
                     "{}\n{} did not answer within {} s, so alash stopped it. Its last lines are \
-                     above; check its login and network. ALASH_TIMEOUT=<seconds> changes the \
+                     above; check its login and network. timeout=<seconds> in {} changes the \
                      limit.",
                     last_lines(&stderr.text()),
                     self.name(),
-                    limit.as_secs()
+                    limit.as_secs(),
+                    config::shown()
                 )
                 .trim_start()
                 .to_string());
@@ -424,8 +493,9 @@ impl Harness {
                 self.login_hint(&low)
             } else {
                 Some(format!(
-                    "ALASH_BASE_URL={url} is not answering. Start that proxy, or unset \
-                     ALASH_BASE_URL to call Anthropic directly."
+                    "base_url={url} is not answering. Start that proxy, or remove base_url \
+                     from {} to call Anthropic directly.",
+                    config::shown()
                 ))
             }
         } else {
@@ -495,17 +565,34 @@ fn parse_mcp_names(json: &str) -> Option<Vec<String>> {
 
 pub const KNOWN: &str = "Known harnesses: @claude, @codex.";
 
-/// Split a leading `@harness` marker off a question. Without one the default applies.
-pub fn split_marker(text: &str) -> Result<(Harness, &str), String> {
+/// A model name alash will pass on: not empty, not read as an option, one plain word.
+pub fn valid_model(m: &str) -> bool {
+    !m.is_empty() && !m.starts_with('-') && !m.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// What a leading marker picked: the harness, a model for this call, and the question.
+pub type Picked<'a> = (Harness, Option<&'a str>, &'a str);
+
+/// Split a leading `@harness` or `@harness:model` marker off a question. Without one the
+/// default harness and its saved model apply.
+pub fn split_marker(text: &str) -> Result<Picked<'_>, String> {
     let text = text.trim();
     let Some(marked) = text.strip_prefix('@') else {
-        return Ok((Harness::default_from_env()?, text));
+        return Ok((Harness::default()?, None, text));
     };
-    let (name, rest) = marked
+    let (marker, rest) = marked
         .split_once(char::is_whitespace)
         .unwrap_or((marked, ""));
+    // The first `:` only: an ollama tag such as qwen3:8b has one of its own.
+    let (name, model) = match marker.split_once(':') {
+        Some((name, model)) => (name, Some(model)),
+        None => (marker, None),
+    };
+    if let Some(m) = model.filter(|m| !valid_model(m)) {
+        return Err(format!("@{name}:{m} does not name a model."));
+    }
     match Harness::from_name(name) {
-        Some(h) => Ok((h, rest.trim_start())),
+        Some(h) => Ok((h, model, rest.trim_start())),
         None => Err(format!(
             "@{name} is not a known harness. {KNOWN} For a question that starts with @, use \
              `ask -- <question>`."
@@ -514,9 +601,7 @@ pub fn split_marker(text: &str) -> Result<(Harness, &str), String> {
 }
 
 pub fn base_url() -> Option<String> {
-    std::env::var("ALASH_BASE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
+    config::get("base_url").map(String::from)
 }
 
 /// `host:port` of a URL, with the scheme's default port when none is written.
@@ -633,9 +718,40 @@ ERROR: Reconnecting... waiting for network
 
     #[test]
     fn marker_picks_the_harness_only_when_it_leads() {
-        assert_eq!(split_marker("@codex why").unwrap(), (Harness::Codex, "why"));
-        assert_eq!(split_marker("@claude").unwrap(), (Harness::Claude, ""));
-        assert_eq!(split_marker("codex is what?").unwrap().1, "codex is what?");
+        assert_eq!(
+            split_marker("@codex why").unwrap(),
+            (Harness::Codex, None, "why")
+        );
+        assert_eq!(
+            split_marker("@claude").unwrap(),
+            (Harness::Claude, None, "")
+        );
+        assert_eq!(split_marker("codex is what?").unwrap().2, "codex is what?");
         assert!(split_marker("@gemini hi").is_err());
+    }
+
+    #[test]
+    fn a_marker_may_name_a_model_for_one_call() {
+        assert_eq!(
+            split_marker("@claude:opus why").unwrap(),
+            (Harness::Claude, Some("opus"), "why")
+        );
+        assert_eq!(
+            split_marker("@codex:qwen3:8b hi").unwrap(),
+            (Harness::Codex, Some("qwen3:8b"), "hi"),
+            "split on the first colon only"
+        );
+        assert!(split_marker("@claude: hi").is_err());
+        assert!(split_marker("@claude:-x hi").is_err());
+        assert!(split_marker("@gemini:pro hi").is_err());
+    }
+
+    #[test]
+    fn a_model_name_is_one_plain_word() {
+        assert!(valid_model("claude-opus-5-5"));
+        assert!(valid_model("openai/gpt-6-sol-pro"));
+        for bad in ["", "-x", "--tools=all", "two words", "a\tb", "a\x1bb"] {
+            assert!(!valid_model(bad), "{bad:?}");
+        }
     }
 }

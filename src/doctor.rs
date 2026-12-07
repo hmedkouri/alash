@@ -3,6 +3,7 @@
 //! The checks produce rows; `render` turns the rows into a table. Nothing is printed
 //! until every check has run.
 
+use crate::config;
 use crate::harness::{base_url, url_answers, Harness};
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
@@ -266,7 +267,7 @@ fn version_row(running: &str, checked: bool, latest: Option<&str>) -> Row {
         return row(
             "version",
             Status::Skip,
-            format!("{running}; check switched off by ALASH_NO_UPDATE_CHECK"),
+            format!("{running}; check switched off by update_check=off"),
         );
     }
     let Some(latest) = latest else {
@@ -344,6 +345,10 @@ fn check(h: Harness, sev: Status, live: bool) -> Vec<Row> {
             )),
         );
     }
+    rows.push(match h.saved_model() {
+        Ok(_) => row(format!("{name} model"), Status::Pass, h.model_line()),
+        Err(e) => row(format!("{name} model"), sev, "the saved model is not valid").fix(e),
+    });
     rows.push(match (ok, h) {
         (false, _) => row(tools, sev, "NOT off, so alash will not run it"),
         (true, Harness::Claude) => row(
@@ -394,7 +399,7 @@ fn check(h: Harness, sev: Status, live: bool) -> Vec<Row> {
             "not run: alash will not start this harness",
         )
     } else {
-        match h.run("Reply with the single word: ok", true, Stdio::null()) {
+        match h.run(None, "Reply with the single word: ok", true, Stdio::null()) {
             Ok(reply) if reply.warnings.is_empty() => row(
                 trip,
                 Status::Pass,
@@ -493,7 +498,7 @@ fn rows(default: Option<Harness>, live: bool) -> Vec<Row> {
     };
     let (version, harnesses, base) = std::thread::scope(|scope| {
         let version = scope.spawn(|| {
-            let checked = std::env::var_os("ALASH_NO_UPDATE_CHECK").is_none_or(|v| v.is_empty());
+            let checked = config::get("update_check") != Some("off");
             let latest = if checked { latest_release() } else { None };
             version_row(env!("CARGO_PKG_VERSION"), checked, latest.as_deref())
         });
@@ -513,7 +518,10 @@ fn rows(default: Option<Harness>, live: bool) -> Vec<Row> {
                 severity(Harness::Claude),
                 format!("{url} does not answer"),
             )
-            .fix("start that proxy, or unset ALASH_BASE_URL to call Anthropic directly"),
+            .fix(format!(
+                "start that proxy, or remove base_url from {} to call Anthropic directly",
+                config::shown()
+            )),
         });
         let panicked = "a doctor check panicked";
         (
@@ -537,14 +545,67 @@ fn rows(default: Option<Harness>, live: bool) -> Vec<Row> {
         var("ALASH_INIT").as_deref(),
         env!("CARGO_PKG_VERSION"),
     ));
+    rows.push(config_row());
+    let old: Vec<&str> = config::OLD_VARS
+        .iter()
+        .filter(|(name, _)| std::env::var_os(name).is_some())
+        .map(|(name, _)| *name)
+        .collect();
+    if !old.is_empty() {
+        rows.push(old_vars_row(&old));
+    }
     rows.extend(harnesses);
     rows.push(base);
     rows
 }
 
+/// Where the settings are read from, and what is wrong in the file.
+fn config_row() -> Row {
+    let Some(path) = config::path() else {
+        return row(
+            "config",
+            Status::Warn,
+            "neither XDG_CONFIG_HOME nor HOME is set",
+        )
+        .fix("alash uses built-in defaults and cannot save a setting");
+    };
+    let problems = &config::loaded().problems;
+    if !problems.is_empty() {
+        row(
+            "config",
+            Status::Warn,
+            format!("{}: {} problem(s)", path.display(), problems.len()),
+        )
+        .fix(problems.join("; "))
+    } else if path.exists() {
+        row("config", Status::Pass, path.display().to_string())
+    } else {
+        row(
+            "config",
+            Status::Skip,
+            format!("{} not found; built-in defaults", path.display()),
+        )
+    }
+}
+
+/// The settings that were environment variables before the config file. They are ignored.
+fn old_vars_row(set: &[&str]) -> Row {
+    let fixes: Vec<String> = config::OLD_VARS
+        .iter()
+        .filter(|(name, _)| set.contains(name))
+        .map(|(name, instead)| format!("unset {name}, use {instead}"))
+        .collect();
+    row(
+        "old variables",
+        Status::Warn,
+        format!("{} set and ignored", set.join(", ")),
+    )
+    .fix(fixes.join("; "))
+}
+
 /// Prints the report and returns whether the default harness can work.
 pub fn run(live: bool) -> bool {
-    let default = Harness::default_from_env();
+    let default = Harness::default();
     let title = format!(
         "alash doctor v{} · default harness {}",
         env!("CARGO_PKG_VERSION"),

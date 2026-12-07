@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** settings move from environment variables to `~/.config/alash/config`
+  (`$XDG_CONFIG_HOME/alash/config`), one `key=value` per line. `ASK_MODEL`,
+  `ALASH_CODEX_MODEL`, `ALASH_HARNESS`, `ALASH_BASE_URL`, `ALASH_TIMEOUT` and
+  `ALASH_NO_UPDATE_CHECK` are ignored; `ask --doctor` names any still set and what replaces
+  it. The key binding's time limit is now half of `timeout`.
+
+### Added
+
+- `ask --model` shows each harness's model; `ask --model @claude` picks one from a menu or
+  by name, tries it with one short request, and saves it only if it answers.
+  `ask --model @claude default` goes back to the built-in model.
+- `ask --harness` picks the harness used without a marker.
+- `@claude:opus` uses another model for one question, in `ask`, `why` and the key binding.
+
 ## [0.2.6] - 2026-12-04
 
 ### Added

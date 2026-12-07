@@ -43,10 +43,17 @@ const MCP_LIST: &str = "[\n  {\n    \"name\": \"probe\",\n    \"enabled\": true,
 struct Run {
     out: Output,
     args: String,
+    /// The config file after the run.
+    config: String,
 }
 
 /// Runs alash with fake `claude` and `codex` as the only programs on the PATH.
 fn alash(test: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
+    alash_with(test, args, env, "")
+}
+
+/// The same, with `config` as the config file.
+fn alash_with(test: &str, args: &[&str], env: &[(&str, &str)], config: &str) -> Run {
     let dir: PathBuf = std::env::temp_dir().join(format!("alash-{}-{test}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     for name in ["claude", "codex"] {
@@ -58,10 +65,12 @@ fn alash(test: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
     fs::write(&curl, FAKE_CURL).unwrap();
     fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
     let record = dir.join("args");
+    let config_file = write_config(&dir, config);
     let out = Command::new(env!("CARGO_BIN_EXE_alash"))
         .args(args)
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env("XDG_CONFIG_HOME", &dir)
         .env("FAKE_ARGS", &record)
         .env("FAKE_REPLY", "ls -la")
         .env("FAKE_FEATURES", ALL_FEATURES)
@@ -70,8 +79,19 @@ fn alash(test: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
         .output()
         .unwrap();
     let args = fs::read_to_string(&record).unwrap_or_default();
+    let config = fs::read_to_string(&config_file).unwrap_or_default();
     fs::remove_dir_all(&dir).unwrap();
-    Run { out, args }
+    Run { out, args, config }
+}
+
+/// Writes `config` as the alash config file under `dir`, the XDG_CONFIG_HOME of a run.
+fn write_config(dir: &std::path::Path, config: &str) -> PathBuf {
+    let file = dir.join("alash").join("config");
+    if !config.is_empty() {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, config).unwrap();
+    }
+    file
 }
 
 fn stdout(r: &Run) -> String {
@@ -94,10 +114,11 @@ fn claude_gets_exactly_the_tools_off_arguments() {
 
 #[test]
 fn codex_gets_exactly_the_tools_off_arguments() {
-    let r = alash(
+    let r = alash_with(
         "codex",
         &["ask", "@codex", "hello", "there"],
-        &[("ALASH_CODEX_MODEL", "m1")],
+        &[],
+        "model.codex=m1\n",
     );
     assert!(r.out.status.success());
     let (args, prompt) = r.args.split_once("--\n").unwrap();
@@ -139,23 +160,21 @@ fn codex_is_refused_when_its_mcp_servers_cannot_be_listed() {
 }
 
 #[test]
-fn environment_selects_model_harness_and_base_url() {
-    let env = [
-        ("ASK_MODEL", "opus"),
-        ("ALASH_BASE_URL", "http://127.0.0.1:1"),
-    ];
-    let r = alash("env", &["ask", "hi"], &env);
+fn the_config_file_selects_model_harness_and_base_url() {
+    let config = "# mine\nmodel.claude=opus\nbase_url=http://127.0.0.1:1\n";
+    let r = alash_with("env", &["ask", "hi"], &[], config);
     assert!(r.args.contains("--model\nopus\n"));
     assert!(r.args.ends_with("base=http://127.0.0.1:1\n"));
 
-    let r = alash(
+    let r = alash_with(
         "env2",
         &["ask", "codex", "is", "what"],
-        &[("ALASH_HARNESS", "codex")],
+        &[],
+        "harness=codex\n",
     );
     assert!(
         r.args.starts_with("exec\n"),
-        "the default harness comes from ALASH_HARNESS"
+        "the default harness comes from the config file"
     );
     assert!(
         r.args.contains("\n\ncodex is what\n"),
@@ -240,10 +259,13 @@ fn hanging(test: &str) -> (PathBuf, PathBuf) {
     (dir, pid)
 }
 
+/// alash with a one-second time limit and a harness that hangs.
 fn hanging_alash(dir: &std::path::Path, pid: &std::path::Path, args: &[&str]) -> Command {
+    write_config(dir, "timeout=1\n");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_alash"));
     cmd.args(args)
         .env_clear()
+        .env("XDG_CONFIG_HOME", dir)
         .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
         .env("FAKE_FEATURES", ALL_FEATURES)
         .env("FAKE_MCP", "[]\n")
@@ -267,7 +289,6 @@ fn a_harness_that_never_answers_is_stopped_and_what_it_said_is_shown() {
     let (dir, pid) = hanging("timeout");
     let started = std::time::Instant::now();
     let out = hanging_alash(&dir, &pid, &["ask", "@codex", "hi"])
-        .env("ALASH_TIMEOUT", "1")
         .output()
         .unwrap();
     assert!(
@@ -292,7 +313,6 @@ fn a_harness_that_never_answers_is_stopped_and_what_it_said_is_shown() {
 fn the_key_binding_reports_a_timeout_on_stdout() {
     let (dir, pid) = hanging("timeout-cmd");
     let out = hanging_alash(&dir, &pid, &["cmd", "list files"])
-        .env("ALASH_TIMEOUT", "1")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -329,10 +349,10 @@ fn stopping_alash_stops_the_harness() {
 
 #[test]
 fn a_bad_time_limit_says_what_to_do() {
-    let r = alash("badlimit", &["ask", "hi"], &[("ALASH_TIMEOUT", "soon")]);
+    let r = alash_with("badlimit", &["ask", "hi"], &[], "timeout=soon\n");
     assert!(!r.out.status.success());
     assert_eq!(r.args, "", "the harness must not be run");
-    assert!(String::from_utf8_lossy(&r.out.stderr).contains("ALASH_TIMEOUT=soon is not a number"));
+    assert!(String::from_utf8_lossy(&r.out.stderr).contains("timeout=soon in "));
 }
 
 const ALL_FLAGS: &str =
@@ -351,10 +371,13 @@ fn the_doctor_reports_every_check_as_a_table_row() {
         "shell",
         "why",
         "key binding",
+        "config",
         "claude",
+        "claude model",
         "claude tools",
         "claude round trip",
         "codex",
+        "codex model",
         "codex tools",
         "codex mcp",
         "codex instructions",
@@ -378,8 +401,12 @@ fn the_doctor_fails_only_when_the_default_harness_cannot_work() {
     assert!(r.out.status.success());
     assert!(stdout(&r).contains("codex tools        │ ⚠ warn │ NOT off"));
 
-    let default_codex = [broken[0], broken[1], ("ALASH_HARNESS", "codex")];
-    let r = alash("doctor-fail", &["ask", "--doctor"], &default_codex);
+    let r = alash_with(
+        "doctor-fail",
+        &["ask", "--doctor"],
+        &broken,
+        "harness=codex\n",
+    );
     assert!(!r.out.status.success());
     assert!(stdout(&r).contains("codex tools        │ ✗ fail │ NOT off"));
 }
@@ -479,13 +506,14 @@ fn the_doctor_survives_a_version_check_that_cannot_be_made() {
     assert!(r.out.status.success());
     assert!(stdout(&r).contains("could not be checked"));
 
-    let off = [
-        ("FAKE_REPLY", ALL_FLAGS),
-        ("ALASH_NO_UPDATE_CHECK", "1"),
-        ("FAKE_LATEST", "x/v9.9.9"),
-    ];
-    let r = alash("version-off", &["ask", "--doctor"], &off);
-    assert!(stdout(&r).contains("check switched off by ALASH_NO_UPDATE_CHECK"));
+    let off = [("FAKE_REPLY", ALL_FLAGS), ("FAKE_LATEST", "x/v9.9.9")];
+    let r = alash_with(
+        "version-off",
+        &["ask", "--doctor"],
+        &off,
+        "update_check=off\n",
+    );
+    assert!(stdout(&r).contains("check switched off by update_check=off"));
 }
 
 #[test]
@@ -619,4 +647,102 @@ fn memory_is_forgotten_after_ten_minutes_or_a_change_of_directory() {
         );
     }
     fs::remove_dir_all(&rt).unwrap();
+}
+
+#[test]
+fn a_marker_sets_the_model_for_one_call() {
+    let r = alash_with(
+        "marker-model",
+        &["ask", "@claude:opus", "hi"],
+        &[],
+        "model.claude=sonnet\n",
+    );
+    assert!(r.out.status.success());
+    assert!(r.args.contains("--model\nopus\n"), "{}", r.args);
+
+    let r = alash("marker-codex", &["cmd", "@codex:qwen3:8b list files"], &[]);
+    assert!(r.args.contains("-m\nqwen3:8b\n"), "{}", r.args);
+}
+
+#[test]
+fn a_model_is_saved_only_after_it_answers() {
+    let r = alash("set-model", &["ask", "--model", "@claude", "opus"], &[]);
+    assert!(r.out.status.success());
+    assert!(r.args.contains("--model\nopus\n"), "it is tried first");
+    assert_eq!(r.config, "model.claude=opus\n");
+
+    let r = alash_with(
+        "set-bad",
+        &["ask", "--model", "@claude", "opsu"],
+        &[("FAKE_REPLY", "model not found"), ("FAKE_EXIT", "1")],
+        "model.claude=sonnet\n",
+    );
+    assert!(!r.out.status.success());
+    assert!(
+        String::from_utf8_lossy(&r.out.stderr).contains("opsu did not answer, so it was not saved")
+    );
+    assert_eq!(r.config, "model.claude=sonnet\n");
+
+    let r = alash_with(
+        "set-default",
+        &["ask", "--model", "@claude", "default"],
+        &[],
+        "# mine\nmodel.claude=sonnet\n",
+    );
+    assert!(r.out.status.success());
+    assert_eq!(r.args, "", "the built-in default is not tried");
+    assert_eq!(r.config, "# mine\n");
+
+    let r = alash(
+        "set-flag",
+        &["ask", "--model", "@claude", "--tools=all"],
+        &[],
+    );
+    assert!(!r.out.status.success());
+    assert_eq!(r.args, "");
+    assert_eq!(r.config, "");
+}
+
+#[test]
+fn without_a_terminal_the_menus_print_their_usage() {
+    let r = alash("menu-model", &["ask", "--model", "@claude"], &[]);
+    assert!(!r.out.status.success());
+    assert!(String::from_utf8_lossy(&r.out.stderr).contains("usage: ask --model"));
+
+    let r = alash("menu-harness", &["ask", "--harness"], &[]);
+    assert!(!r.out.status.success());
+    assert!(String::from_utf8_lossy(&r.out.stderr).contains("usage: ask --harness"));
+}
+
+#[test]
+fn the_models_and_the_harness_are_shown_and_set() {
+    let r = alash_with("show", &["ask", "--model"], &[], "model.codex=m1\n");
+    assert_eq!(stdout(&r), "claude  haiku (built-in)\ncodex   m1 (saved)\n");
+
+    let r = alash("harness", &["ask", "--harness", "codex"], &[]);
+    assert!(r.out.status.success());
+    assert_eq!(r.config, "harness=codex\n");
+
+    let r = alash("harness-bad", &["ask", "--harness", "gemini"], &[]);
+    assert!(!r.out.status.success());
+    assert_eq!(r.config, "");
+}
+
+#[test]
+fn the_old_variables_are_ignored_and_the_doctor_names_them() {
+    let old = [("ASK_MODEL", "opus"), ("ALASH_HARNESS", "codex")];
+    let r = alash("old", &["ask", "hi"], &old);
+    assert!(r.args.starts_with("-p\n--model\nhaiku\n"), "{}", r.args);
+
+    let r = alash(
+        "old-doctor",
+        &["ask", "--doctor"],
+        &[old[0], old[1], ("FAKE_REPLY", ALL_FLAGS)],
+    );
+    let out = stdout(&r);
+    assert!(
+        out.contains("ASK_MODEL, ALASH_HARNESS set and ignored"),
+        "{out}"
+    );
+    assert!(out.contains("ask --model @claude <model>"), "{out}");
 }
